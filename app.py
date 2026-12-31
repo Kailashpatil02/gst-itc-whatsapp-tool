@@ -1,45 +1,109 @@
 import streamlit as st
 import pandas as pd
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, date
 import io
 
 st.set_page_config(page_title="GST ITC & Auto-WhatsApp Pro", page_icon="📊", layout="wide")
 
-# --- CLIENT LOGIN PASSWORD PROTECTION ---
-# Paid clients la dyayche passwords ithe add/change karu shakta
-VALID_PASSWORDS = {
-    "PATIL2026": "Demo / Admin Access",
-    "SURAT777": "Client License 1",
-    "TEXTILE99": "Client License 2"
-}
+# ==============================================================================
+# 👇 ITHE TUMCHI GOOGLE SHEET CHI PUBLISHED CSV LINK PASTE KARA 👇
+# ==============================================================================
+GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1mXv4cRgK_6dTACfJeglW-77ffrQnBbD7TnjqQlJTmV4/edit?usp=sharing"
+# ==============================================================================
+
+# --- LOAD CLIENTS FROM GOOGLE SHEET ---
+def load_clients_from_sheet():
+    users = {
+        "admin": {
+            "password": "PATIL2026",
+            "company": "Patil Fintech Admin",
+            "expiry": "2030-12-31",
+            "status": "Active",
+            "role": "admin"
+        }
+    }
+    try:
+        if GOOGLE_SHEET_CSV_URL.startswith("http"):
+            df_sheet = pd.read_csv(GOOGLE_SHEET_CSV_URL)
+            df_sheet.columns = [str(c).strip() for c in df_sheet.columns]
+            for _, row in df_sheet.iterrows():
+                uid = str(row["Client_ID"]).strip().lower()
+                if uid and uid != "nan":
+                    users[uid] = {
+                        "password": str(row["Password"]).strip(),
+                        "company": str(row["Company_Name"]).strip(),
+                        "expiry": str(row["Expiry_Date"]).strip(),
+                        "status": str(row["Status"]).strip(),
+                        "role": "admin" if uid == "admin" else "client"
+                    }
+    except Exception as e:
+        st.warning(f"Google Sheet sync alert: {e}")
+    return users
+
+clients_db = load_clients_from_sheet()
 
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
 
+# --- LOGIN SCREEN ---
 if not st.session_state.authenticated:
     st.title("🔐 Patil Fintech Solution — Client Portal")
     st.caption("GST ITC Reconciliation & Auto-WhatsApp Follow-Up System")
     st.divider()
-    
+
     col_login, _ = st.columns([1, 2])
     with col_login:
-        pwd = st.text_input("Client Access Password Taka:", type="password")
+        user_id = st.text_input("Client ID Taka:")
+        pwd = st.text_input("Password Taka:", type="password")
         if st.button("🔓 Login Kara", type="primary"):
-            if pwd.strip() in VALID_PASSWORDS:
-                st.session_state.authenticated = True
-                st.session_state.client_label = VALID_PASSWORDS[pwd.strip()]
-                st.rerun()
+            uid = user_id.strip().lower()
+            pw = pwd.strip()
+            if uid in clients_db and clients_db[uid]["password"] == pw:
+                user_info = clients_db[uid]
+                if user_info["status"].lower() != "active":
+                    st.error("🚫 Tumcha account Inactive/Blocked ahe. Renewal sathi Patil Fintech Solution shi sampark sadha.")
+                else:
+                    try:
+                        exp_date = pd.to_datetime(user_info["expiry"]).date()
+                        if date.today() > exp_date:
+                            st.error(f"⏳ Tumchi validity ({exp_date}) sampli ahe. Renewal sathi sampark sadha.")
+                            st.stop()
+                    except Exception:
+                        pass
+                    st.session_state.authenticated = True
+                    st.session_state.client_id = uid
+                    st.session_state.client_label = user_info["company"]
+                    st.session_state.role = user_info.get("role", "client")
+                    st.rerun()
             else:
-                st.error("❌ Chukicha Password! Access sathi Patil Fintech Solution shi sampark sadha.")
+                st.error("❌ Chukicha Client ID kinva Password!")
     st.stop()
 
-# --- SMART EXCEL READER (Auto-skips GST Portal / Tally Title Rows) ---
+# --- ADMIN PANEL (Google Sheet Live View + Refresh) ---
+if st.session_state.get("role") == "admin":
+    with st.expander("👑 ADMIN PANEL: Connected Google Sheet Clients List", expanded=True):
+        st.info("💡 Navin Client ID / Password banavnyasathi kinva Expiry/Status badalnyasathi tumchya **Google Sheet** madhe navin row add kara—ithe automatic update hoil!")
+        
+        rows = []
+        for k, v in clients_db.items():
+            rows.append({
+                "Client_ID": k,
+                "Password": v["password"],
+                "Company_Name": v["company"],
+                "Expiry_Date": v["expiry"],
+                "Status": v["status"]
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True)
+        
+        if st.button("🔄 Google Sheet Data Refresh Kara"):
+            st.rerun()
+    st.divider()
+
+# --- SMART EXCEL READER ---
 def read_smart_excel(uploaded_file, preferred_sheet=None):
     xl = pd.ExcelFile(uploaded_file)
     sheet = preferred_sheet if (preferred_sheet and preferred_sheet in xl.sheet_names) else xl.sheet_names[0]
-    
-    # Pahilya 12 rows check karun khari header row shodhne
     preview = pd.read_excel(uploaded_file, sheet_name=sheet, header=None, nrows=12)
     header_row = 0
     for idx, row in preview.iterrows():
@@ -47,15 +111,13 @@ def read_smart_excel(uploaded_file, preferred_sheet=None):
         if "GSTIN" in row_str and ("INVOICE" in row_str or "VOUCHER" in row_str or "BILL" in row_str):
             header_row = idx
             break
-            
     df = pd.read_excel(uploaded_file, sheet_name=sheet, header=header_row)
-    # Clean column names (remove extra newlines/spaces)
     df.columns = [str(c).replace("\n", " ").strip() for c in df.columns]
     return df, sheet
 
-# --- MAIN APPLICATION ---
+# --- MAIN GST RECONCILIATION APP ---
 st.title("📊 GST ITC Reconciliation & Auto-WhatsApp Follow-Up")
-st.caption(f"Patil Fintech Solution | Active License: {st.session_state.get('client_label', 'Authorized Client')}")
+st.caption(f"Patil Fintech Solution | Active License: {st.session_state.get('client_label')} (ID: {st.session_state.get('client_id')})")
 st.divider()
 
 with st.sidebar:
@@ -63,13 +125,10 @@ with st.sidebar:
     selected_lang = st.selectbox("WhatsApp Message Language", ["Gujarati", "Hindi", "Marathi", "English"])
     tolerance = st.number_input("Rounding Tolerance (₹)", min_value=0.0, max_value=10.0, value=1.0, step=0.5)
     st.divider()
-    st.markdown("**Files Required:**\n1. Books GSTR-2 / Purchase Excel\n2. Portal GSTR-2B Excel\n3. Party Master (Optional, for Mobile Nos)")
-    st.divider()
     if st.button("🚪 Logout"):
         st.session_state.authenticated = False
         st.rerun()
 
-# --- STEP 1: FILE UPLOADS ---
 st.subheader("Step 1: Tumchya Excel Files Upload Kara")
 c1, c2, c3 = st.columns(3)
 with c1:
@@ -145,7 +204,6 @@ if books_file and gstr2b_file:
                 "Total_Tax": pd.to_numeric(df_2b_raw[p_tax], errors="coerce").fillna(0)
             })
 
-            # Keep only valid 15-character GSTIN rows (removes total/footer rows automatically)
             books_clean = books_clean[books_clean["GSTIN"].str.len() == 15]
             p2b_clean = p2b_clean[p2b_clean["GSTIN"].str.len() == 15]
 
