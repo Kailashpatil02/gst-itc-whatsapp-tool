@@ -6,17 +6,68 @@ import io
 
 st.set_page_config(page_title="GST ITC & Auto-WhatsApp Pro", page_icon="📊", layout="wide")
 
+# --- CLIENT LOGIN PASSWORD PROTECTION ---
+# Paid clients la dyayche passwords ithe add/change karu shakta
+VALID_PASSWORDS = {
+    "PATIL2026": "Demo / Admin Access",
+    "SURAT777": "Client License 1",
+    "TEXTILE99": "Client License 2"
+}
+
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+
+if not st.session_state.authenticated:
+    st.title("🔐 Patil Fintech Solution — Client Portal")
+    st.caption("GST ITC Reconciliation & Auto-WhatsApp Follow-Up System")
+    st.divider()
+    
+    col_login, _ = st.columns([1, 2])
+    with col_login:
+        pwd = st.text_input("Client Access Password Taka:", type="password")
+        if st.button("🔓 Login Kara", type="primary"):
+            if pwd.strip() in VALID_PASSWORDS:
+                st.session_state.authenticated = True
+                st.session_state.client_label = VALID_PASSWORDS[pwd.strip()]
+                st.rerun()
+            else:
+                st.error("❌ Chukicha Password! Access sathi Patil Fintech Solution shi sampark sadha.")
+    st.stop()
+
+# --- SMART EXCEL READER (Auto-skips GST Portal / Tally Title Rows) ---
+def read_smart_excel(uploaded_file, preferred_sheet=None):
+    xl = pd.ExcelFile(uploaded_file)
+    sheet = preferred_sheet if (preferred_sheet and preferred_sheet in xl.sheet_names) else xl.sheet_names[0]
+    
+    # Pahilya 12 rows check karun khari header row shodhne
+    preview = pd.read_excel(uploaded_file, sheet_name=sheet, header=None, nrows=12)
+    header_row = 0
+    for idx, row in preview.iterrows():
+        row_str = " ".join([str(val).upper() for val in row.values if pd.notna(val)])
+        if "GSTIN" in row_str and ("INVOICE" in row_str or "VOUCHER" in row_str or "BILL" in row_str):
+            header_row = idx
+            break
+            
+    df = pd.read_excel(uploaded_file, sheet_name=sheet, header=header_row)
+    # Clean column names (remove extra newlines/spaces)
+    df.columns = [str(c).replace("\n", " ").strip() for c in df.columns]
+    return df, sheet
+
+# --- MAIN APPLICATION ---
 st.title("📊 GST ITC Reconciliation & Auto-WhatsApp Follow-Up")
-st.caption("Patil Fintech Solution | Real-Time GSTR-2 vs GSTR-2B & Multi-Language WhatsApp Automation")
+st.caption(f"Patil Fintech Solution | Active License: {st.session_state.get('client_label', 'Authorized Client')}")
 st.divider()
 
-# --- SIDEBAR SETTINGS ---
 with st.sidebar:
     st.header("⚙️ Configuration")
     selected_lang = st.selectbox("WhatsApp Message Language", ["Gujarati", "Hindi", "Marathi", "English"])
     tolerance = st.number_input("Rounding Tolerance (₹)", min_value=0.0, max_value=10.0, value=1.0, step=0.5)
     st.divider()
-    st.markdown("**Required Data:**\n1. Books GSTR-2 / Purchase Excel\n2. Portal GSTR-2B Excel\n3. Party Master (Optional, for Mobile Nos)")
+    st.markdown("**Files Required:**\n1. Books GSTR-2 / Purchase Excel\n2. Portal GSTR-2B Excel\n3. Party Master (Optional, for Mobile Nos)")
+    st.divider()
+    if st.button("🚪 Logout"):
+        st.session_state.authenticated = False
+        st.rerun()
 
 # --- STEP 1: FILE UPLOADS ---
 st.subheader("Step 1: Tumchya Excel Files Upload Kara")
@@ -30,20 +81,15 @@ with c3:
 
 if books_file and gstr2b_file:
     try:
-        # Read Excel files
-        df_books_raw = pd.read_excel(books_file)
-        
-        # Check if GSTR-2B has 'B2B' sheet (Portal format) else read first sheet
-        xl_2b = pd.ExcelFile(gstr2b_file)
-        sheet_2b = "B2B" if "B2B" in xl_2b.sheet_names else xl_2b.sheet_names[0]
-        df_2b_raw = pd.read_excel(gstr2b_file, sheet_name=sheet_2b)
+        df_books_raw, sheet_books = read_smart_excel(books_file)
+        df_2b_raw, sheet_2b = read_smart_excel(gstr2b_file, preferred_sheet="B2B")
 
         st.divider()
-        st.subheader("Step 2: Columns Verify Kara (Ekach Veles)")
+        st.subheader("Step 2: Columns Verify Kara")
         
         col_b, col_2 = st.columns(2)
         with col_b:
-            st.markdown("**📘 Books File Columns:**")
+            st.markdown(f"**📘 Books File Columns (Sheet: {sheet_books}):**")
             b_cols = list(df_books_raw.columns)
             b_gstin = st.selectbox("Books - GSTIN Column", b_cols, index=0)
             b_name = st.selectbox("Books - Supplier Name Column", b_cols, index=min(1, len(b_cols)-1))
@@ -61,10 +107,9 @@ if books_file and gstr2b_file:
             p_taxable = st.selectbox("2B - Taxable Value Column", p_cols, index=min(2, len(p_cols)-1))
             p_tax = st.selectbox("2B - Total GST/Tax Column", p_cols, index=min(3, len(p_cols)-1))
 
-        # Party Master Mapping if selected
         m_gstin, m_mobile, df_master_raw = None, None, None
         if b_mobile == "Use Party Master File" and master_file is not None:
-            df_master_raw = pd.read_excel(master_file)
+            df_master_raw, _ = read_smart_excel(master_file)
             m_cols = list(df_master_raw.columns)
             mc1, mc2 = st.columns(2)
             with mc1:
@@ -74,7 +119,6 @@ if books_file and gstr2b_file:
 
         st.divider()
         if st.button("🚀 Reconcile Kara & WhatsApp Links Banva", type="primary"):
-            # Prepare Clean Books DataFrame
             books_clean = pd.DataFrame({
                 "GSTIN": df_books_raw[b_gstin].astype(str).str.strip().str.upper(),
                 "Supplier_Name": df_books_raw[b_name].astype(str).str.strip(),
@@ -94,7 +138,6 @@ if books_file and gstr2b_file:
             else:
                 books_clean["Mobile"] = ""
 
-            # Prepare Clean 2B DataFrame
             p2b_clean = pd.DataFrame({
                 "GSTIN": df_2b_raw[p_gstin].astype(str).str.strip().str.upper(),
                 "Invoice_No": df_2b_raw[p_inv].astype(str).str.strip().str.upper(),
@@ -102,11 +145,10 @@ if books_file and gstr2b_file:
                 "Total_Tax": pd.to_numeric(df_2b_raw[p_tax], errors="coerce").fillna(0)
             })
 
-            # Remove empty/NaN GSTIN rows
+            # Keep only valid 15-character GSTIN rows (removes total/footer rows automatically)
             books_clean = books_clean[books_clean["GSTIN"].str.len() == 15]
             p2b_clean = p2b_clean[p2b_clean["GSTIN"].str.len() == 15]
 
-            # Outer Merge
             merged = pd.merge(
                 books_clean, p2b_clean,
                 on=["GSTIN", "Invoice_No"],
@@ -131,7 +173,6 @@ if books_file and gstr2b_file:
             merged["Status"] = merged.apply(get_status, axis=1)
             pending_df = merged[merged["Status"].isin(["Not in GSTR-2B", "Mismatch"])].copy()
 
-            # Group by Supplier for Consolidated WhatsApp
             def build_wa(group):
                 name = group["Supplier_Name"].iloc[0]
                 phone = str(group["Mobile"].iloc[0]).replace(".0", "").strip()
@@ -168,7 +209,6 @@ if books_file and gstr2b_file:
             else:
                 summary_wa = pd.DataFrame(columns=["GSTIN", "Supplier_Name", "Mobile", "Pending_Bills", "Blocked_GST", "Invoices", "Message_Text", "WhatsApp_Action"])
 
-            # Metrics Display
             st.success("✅ Reconciliation Purna Jhale!")
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Total Valid GST Bills", len(merged))
@@ -176,7 +216,6 @@ if books_file and gstr2b_file:
             m3.metric("Not in 2B / Mismatch", len(pending_df))
             m4.metric("Missing in Books", len(merged[merged["Status"] == "Missing in Books"]))
 
-            # Display Tabs
             clean_merged = merged.drop(columns=["_merge"])
             t1, t2, t3, t4 = st.tabs(["📲 Consolidated WhatsApp", "⚠️ Not in 2B / Mismatch", "🔍 Missing in Books", "✅ Matched Bills"])
 
@@ -193,7 +232,6 @@ if books_file and gstr2b_file:
             with t4:
                 st.dataframe(clean_merged[clean_merged["Status"] == "Matched"], use_container_width=True)
 
-            # Export 5-Sheet Excel
             output = io.BytesIO()
             with pd.ExcelWriter(output, engine="openpyxl") as writer:
                 summary_wa.drop(columns=["WhatsApp_Action"], errors="ignore").to_excel(writer, sheet_name="WhatsApp_FollowUp", index=False)
