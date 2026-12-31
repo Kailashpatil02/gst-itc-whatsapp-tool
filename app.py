@@ -9,7 +9,7 @@ st.set_page_config(page_title="GST ITC & Auto-WhatsApp Pro", page_icon="📊", l
 # ==============================================================================
 # 👇 ITHE TUMCHI GOOGLE SHEET CHI PUBLISHED CSV LINK PASTE KARA 👇
 # ==============================================================================
-GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1mXv4cRgK_6dTACfJeglW-77ffrQnBbD7TnjqQlJTmV4/edit?usp=sharing"
+GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQw9fOUUhe0UsUd8CSLNCSPkgsrVF5gfPMgBuNc9-N1Ync9JKs-7GtsNAcv22YBR-1MZeyHaMS0c3ZS/pub?gid=0&single=true&output=csv"
 # ==============================================================================
 
 # --- LOAD CLIENTS FROM GOOGLE SHEET ---
