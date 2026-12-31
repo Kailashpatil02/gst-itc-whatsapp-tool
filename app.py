@@ -16,7 +16,6 @@ GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQw9fOUU
 if os.path.exists("logo.png"):
     st.logo("logo.png")
 
-# --- LOAD CLIENTS FROM GOOGLE SHEET ---
 def load_clients_from_sheet():
     users = {
         "admin": {
@@ -56,7 +55,6 @@ clients_db = load_clients_from_sheet()
 if "authenticated" not in st.session_state:
     st.session_state.authenticated = False
 
-# --- LOGIN SCREEN ---
 if not st.session_state.authenticated:
     if os.path.exists("logo.png"):
         st.image("logo.png", width=150)
@@ -92,7 +90,6 @@ if not st.session_state.authenticated:
                 st.error("❌ Invalid Client ID or Password!")
     st.stop()
 
-# --- ADMIN PANEL ---
 if st.session_state.get("role") == "admin":
     with st.expander("👑 ADMIN PANEL: Connected Google Sheet Clients List", expanded=False):
         st.info("💡 To add, renew, or block a client, update the row directly in your connected Google Sheet.")
@@ -111,7 +108,6 @@ if st.session_state.get("role") == "admin":
             st.rerun()
     st.divider()
 
-# --- SMART EXCEL READER ---
 def read_smart_excel(uploaded_file, preferred_sheets=None):
     xl = pd.ExcelFile(uploaded_file)
     sheet = xl.sheet_names[0]
@@ -142,7 +138,6 @@ def clean_invoice_no(series):
         .str.replace(r"\.0$", "", regex=True)
     )
 
-# --- HEADER ---
 col_logo, col_title = st.columns([1, 6])
 with col_logo:
     if os.path.exists("logo.png"):
@@ -162,7 +157,6 @@ with st.sidebar:
         st.session_state.authenticated = False
         st.rerun()
 
-# --- STEP 1: FILE UPLOADS ---
 st.subheader("Step 1: Upload Your Excel Files")
 c1, c2, c3 = st.columns(3)
 with c1:
@@ -218,103 +212,4 @@ if books_file and gstr2b_file:
             p_inv = st.selectbox("2B — Invoice Number Column", p_cols, index=p_inv_idx)
             p_taxable = st.selectbox("2B — Taxable Value Column", p_cols, index=p_taxable_idx)
 
-            default_p_tax = [c for c in p_cols if any(k in c.upper() for k in ["INTEGRATED TAX(", "CENTRAL TAX(", "STATE/UT TAX(", "TOTAL TAX"])]
-            if not default_p_tax:
-                default_p_tax = [c for c in p_cols if c.upper() in ["IGST", "CGST", "SGST", "INTEGRATED TAX", "CENTRAL TAX", "STATE/UT TAX"]][:3]
-            p_tax_cols = st.multiselect("2B — GST Tax Columns (Select IGST, CGST, SGST)", p_cols, default=default_p_tax)
-
-        m_gstin, m_name, m_mobile, df_master_raw = None, None, None, None
-        if master_file is not None:
-            df_master_raw, _ = read_smart_excel(master_file)
-            m_cols = list(df_master_raw.columns)
-            st.markdown("**📇 Party Master Columns (Optional):**")
-            mc1, mc2, mc3 = st.columns(3)
-            with mc1:
-                m_gstin = st.selectbox("Master — GSTIN Column", m_cols, index=0)
-            with mc2:
-                m_name = st.selectbox("Master — Party Name Column (Optional)", ["None"] + m_cols, index=min(1, len(m_cols)))
-            with mc3:
-                m_mobile = st.selectbox("Master — Mobile Number Column", m_cols, index=min(2, len(m_cols)-1))
-
-        st.divider()
-        if st.button("🚀 Reconcile & Generate WhatsApp Links", type="primary"):
-            if not b_tax_cols or not p_tax_cols:
-                st.warning("⚠️ Please select at least one GST Tax column (IGST, CGST, SGST) for both Books and GSTR-2B.")
-                st.stop()
-
-            books_total_tax = df_books_raw[b_tax_cols].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
-            p2b_total_tax = df_2b_raw[p_tax_cols].apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
-
-            books_clean = pd.DataFrame({
-                "GSTIN": df_books_raw[b_gstin].astype(str).str.strip().str.upper(),
-                "Invoice_No": clean_invoice_no(df_books_raw[b_inv]),
-                "Taxable_Value": pd.to_numeric(df_books_raw[b_taxable], errors="coerce").fillna(0),
-                "Total_Tax": books_total_tax
-            })
-
-            if b_name != "Auto Fetch from GSTR-2B (Optional)":
-                books_clean["Supplier_Name"] = df_books_raw[b_name].astype(str).str.strip().replace(["nan", "None", "NaN"], "")
-            else:
-                books_clean["Supplier_Name"] = ""
-
-            if b_mobile != "Use Party Master File (Optional)":
-                books_clean["Mobile"] = df_books_raw[b_mobile].astype(str).str.replace(r"\.0$", "", regex=True).str.strip().replace(["nan", "None", "NaN"], "")
-            else:
-                books_clean["Mobile"] = ""
-
-            p2b_dict = {
-                "GSTIN": df_2b_raw[p_gstin].astype(str).str.strip().str.upper(),
-                "Invoice_No": clean_invoice_no(df_2b_raw[p_inv]),
-                "Taxable_Value": pd.to_numeric(df_2b_raw[p_taxable], errors="coerce").fillna(0),
-                "Total_Tax": p2b_total_tax
-            }
-            if p_name != "None":
-                p2b_dict["Name_2B"] = df_2b_raw[p_name].astype(str).str.strip().replace(["nan", "None", "NaN"], "")
-
-            p2b_clean = pd.DataFrame(p2b_dict)
-
-            # Filter only valid 15-character GSTIN rows
-            books_clean = books_clean[books_clean["GSTIN"].str.len() == 15]
-            p2b_clean = p2b_clean[p2b_clean["GSTIN"].str.len() == 15]
-
-            # Build GSTIN -> Party Name Directory
-            gstin_name_map = {}
-            valid_books_names = books_clean[books_clean["Supplier_Name"] != ""]
-            gstin_name_map.update(dict(zip(valid_books_names["GSTIN"], valid_books_names["Supplier_Name"])))
-
-            if "Name_2B" in p2b_clean.columns:
-                valid_2b = p2b_clean[p2b_clean["Name_2B"] != ""]
-                gstin_name_map.update(dict(zip(valid_2b["GSTIN"], valid_2b["Name_2B"])))
-
-            if df_master_raw is not None:
-                master_dict = {"GSTIN": df_master_raw[m_gstin].astype(str).str.strip().str.upper()}
-                if m_name and m_name != "None":
-                    master_dict["Master_Name"] = df_master_raw[m_name].astype(str).str.strip().replace(["nan", "None", "NaN"], "")
-                master_dict["Master_Mobile"] = df_master_raw[m_mobile].astype(str).str.replace(r"\.0$", "", regex=True).str.strip().replace(["nan", "None", "NaN"], "")
-
-                master_clean = pd.DataFrame(master_dict).drop_duplicates(subset=["GSTIN"])
-                if "Master_Name" in master_clean.columns:
-                    valid_m_names = master_clean[master_clean["Master_Name"] != ""]
-                    gstin_name_map.update(dict(zip(valid_m_names["GSTIN"], valid_m_names["Master_Name"])))
-
-                books_clean = pd.merge(books_clean, master_clean[["GSTIN", "Master_Mobile"]], on="GSTIN", how="left")
-                books_clean["Mobile"] = books_clean["Mobile"].replace("", pd.NA).fillna(books_clean["Master_Mobile"])
-
-            books_clean["Mobile"] = books_clean["Mobile"].fillna("")
-
-            merged = pd.merge(
-                books_clean, p2b_clean,
-                on=["GSTIN", "Invoice_No"],
-                how="outer",
-                suffixes=("_Books", "_2B"),
-                indicator=True
-            )
-
-            # Safe 4-Level Party Name Resolution
-            merged["Supplier_Name"] = merged["Supplier_Name"].fillna("").replace("", pd.NA)
-            if "Name_2B" in merged.columns:
-                merged["Supplier_Name"] = merged["Supplier_Name"].fillna(merged["Name_2B"].replace("", pd.NA))
-            merged["Supplier_Name"] = merged["Supplier_Name"].fillna(merged["GSTIN"].map(gstin_name_map)).fillna(merged["GSTIN"])
-
-            merged["Taxable_Diff"] = (merged["Taxable_Value_Books"].fillna(0) - merged["Taxable_Value_2B"].fillna(0)).round(2)
-            merged["Tax_Diff"] = (
+            default_p_tax = [c for c in p_cols if any(k in c.upper() for k in ["INTEGRATED TAX(", "CENTRAL TAX(", "
